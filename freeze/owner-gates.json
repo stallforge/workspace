@@ -27,7 +27,7 @@
   "owner_actions": {
     "github_repositories_created": true,
     "first_push_confirmed": true,
-    "main_protected": false,
+    "main_protected": true,
     "signing_key_registered": true,
     "cross_repo_token_set": true,
     "trusted_publishing_configured": false
