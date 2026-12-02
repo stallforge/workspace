@@ -1,0 +1,30 @@
+{
+  "name": "workspace",
+  "version": "0.1.0",
+  "description": "Meta-checkout, cross-repository integration run, lockstep release and rename scripts",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "plan-ids:check": "node ../contracts/tools/no-plan-ids.mjs --root .",
+    "sync": "node scripts/sync.mjs",
+    "test:all": "node scripts/test-all.mjs --install",
+    "gen-workspace": "node scripts/gen-workspace.mjs",
+    "release:dry-run": "node scripts/release.mjs --mode dry-run",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
+    "@types/node": "26.6.11",
+    "husky": "9.1.7",
+    "typescript": "7.0.2"
+  }
+}

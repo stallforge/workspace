@@ -1,0 +1,32 @@
+{
+  "scope": "@stallforge",
+  "branch": "active-dev",
+  "baseUrlEnv": "REPOS_BASE_URL",
+  "repositories": [
+    { "name": "planning", "dir": "stallforge", "remote": null, "package": null, "install": null, "test": null },
+    {
+      "name": "contracts",
+      "dir": "contracts",
+      "remote": "contracts.git",
+      "package": "contracts",
+      "install": ["npm", "ci", "--ignore-scripts"],
+      "test": ["npm", "test"]
+    },
+    {
+      "name": "plugin-sdk",
+      "dir": "plugin-sdk",
+      "remote": "plugin-sdk.git",
+      "package": "plugin-sdk",
+      "install": ["npm", "ci", "--ignore-scripts"],
+      "test": ["npm", "test"]
+    },
+    {
+      "name": "workspace",
+      "dir": "workspace",
+      "remote": "workspace.git",
+      "package": null,
+      "install": ["npm", "ci", "--ignore-scripts"],
+      "test": ["npm", "test"]
+    }
+  ]
+}
