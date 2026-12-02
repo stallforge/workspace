@@ -77,13 +77,11 @@ if (isMain(import.meta.url)) {
   for (const item of outcome.changes) console.log(`pinned  ${item.name}  ${item.spec} -> ${item.version}`);
   for (const text of outcome.problems) console.log(`FAIL  ${text}`);
   if (outcome.problems.length === 0 && outcome.changes.length > 0) {
-    const locked = runCommand(
-      ['npm', 'install', '--package-lock-only', '--ignore-scripts'],
-      path.join(root, repo.dir),
-      {
-        quiet: true,
-      },
-    );
+    // A full install (not --package-lock-only) so a former file: link becomes a registry tarball in the lockfile.
+    const locked = runCommand(['npm', 'install', '--ignore-scripts'], path.join(root, repo.dir), {
+      quiet: true,
+    });
+
     if (locked.code !== 0) {
       console.log('FAIL  the lock file update failed');
       process.exit(1);
