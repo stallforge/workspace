@@ -12,11 +12,11 @@
     "vectors_checked": []
   },
   "owner_actions": {
-    "github_repositories_created": false,
-    "first_push_confirmed": false,
+    "github_repositories_created": true,
+    "first_push_confirmed": true,
     "main_protected": false,
-    "signing_key_registered": false,
-    "cross_repo_token_set": false,
+    "signing_key_registered": true,
+    "cross_repo_token_set": true,
     "trusted_publishing_configured": false
   }
 }
