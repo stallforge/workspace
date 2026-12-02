@@ -1,0 +1,60 @@
+# Publishes through npm trusted publishing. No token is stored anywhere.
+# Copy this file to .github/workflows/publish.yml in each package repository.
+# When creating the copy, replace each action tag by its full commit SHA (look it up; do not guess it).
+# Replace the npm version by the exact current 12.x release (look it up). It must be 11.5.1 or newer.
+# On npmjs.com, add this repository and this file name as the trusted publisher of each package.
+# A package that depends on a sibling through a file: link (the SDK links to ../contracts) needs that sibling
+# checked out next to it before the install. The sibling step below clones it at the same tag, so tag and push
+# the sibling first. A private sibling needs the read-only token in the secret CROSS_REPO_READ_TOKEN.
+name: publish
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.0"
+          registry-url: "https://registry.npmjs.org"
+      - name: Use an npm version that supports trusted publishing
+        run: npm install --global npm@12.2.3
+      - name: The tag must match the package version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - name: Check out each repository that a file dependency points to, at the same tag
+        env:
+          READ_TOKEN: ${{ secrets.CROSS_REPO_READ_TOKEN || github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          names=$(node -p "Object.values(require('./package.json').dependencies ?? {}).filter((s) => s.startsWith('file:../')).map((s) => s.slice(8).split('/')[0]).join(' ')")
+          for name in $names; do
+            git clone --quiet --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY_OWNER/$name.git" "../$name"
+            npm --prefix "../$name" ci --ignore-scripts
+          done
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: Pin lockstep dependencies to this version
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const scope = pkg.name.split("/")[0];
+            for (const [name, spec] of Object.entries(pkg.dependencies ?? {})) {
+              if (!spec.startsWith("file:")) continue;
+              if (!name.startsWith(`${scope}/`)) throw new Error(`unexpected file dependency ${name}`);
+              pkg.dependencies[name] = pkg.version;
+            }
+            fs.writeFileSync("package.json", `${JSON.stringify(pkg, null, 2)}\n`);
+          '
+      - run: npm publish --access public
