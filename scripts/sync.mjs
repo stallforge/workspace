@@ -64,7 +64,8 @@ if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   const { root, manifest } = context(argv);
   const results = syncAll({ root, manifest, dryRun: has(argv, '--dry-run'), cloneOnly: has(argv, '--clone-only') });
-  for (const item of results) console.log(`${item.state.padEnd(13)} ${item.name}${item.note ? `  (${item.note})` : ''}`);
+  for (const item of results)
+    console.log(`${item.state.padEnd(13)} ${item.name}${item.note ? `  (${item.note})` : ''}`);
   const bad = results.filter((item) => !OK_STATES.has(item.state));
   if (bad.length > 0) {
     console.error(`${bad.length} need attention. This script never discards work, so resolve them by hand.`);

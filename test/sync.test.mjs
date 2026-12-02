@@ -139,7 +139,9 @@ test('reports a missing base URL and a URL with credentials as failed without ec
   assert.match(missing.note, /TEST_BASE_URL/);
   // Built from parts at run time, so no file holds a credential-shaped URL as a literal.
   const secret = ['s3', 'cret'].join('');
-  const withSecret = f.sync({ env: { TEST_BASE_URL: ['https://', 'user', ':', secret, '@', 'example.invalid/org'].join('') } }).contracts;
+  const withSecret = f.sync({
+    env: { TEST_BASE_URL: ['https://', 'user', ':', secret, '@', 'example.invalid/org'].join('') },
+  }).contracts;
   assert.equal(withSecret.state, 'failed');
   assert.equal(withSecret.note.includes(secret), false);
   assert.equal(fs.existsSync(f.repo), false);
@@ -163,6 +165,7 @@ test('the command exits 1 when something needs attention and 0 otherwise', (t) =
 
 test('the sync script holds no destructive git call and never pushes', () => {
   const text = read(SCRIPT);
-  const banned = /--force|--hard|\breset\b|\bclean\b|'push'|\bstash\b|\bcheckout\b|\brebase\b|--delete|rmSync|unlinkSync/;
+  const banned =
+    /--force|--hard|\breset\b|\bclean\b|'push'|\bstash\b|\bcheckout\b|\brebase\b|--delete|rmSync|unlinkSync/;
   assert.equal(banned.test(text), false);
 });

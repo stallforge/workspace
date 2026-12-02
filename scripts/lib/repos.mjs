@@ -35,7 +35,8 @@ export function validateManifest(manifest) {
     if (repo?.remote !== null && !/^[a-z0-9][a-z0-9._-]*\.git$/.test(repo?.remote ?? '')) {
       bad(`${at}.remote`, 'must be null or look like name.git');
     }
-    if (repo?.package !== null && !PLAIN.test(repo?.package ?? '')) bad(`${at}.package`, 'must be null or a plain name');
+    if (repo?.package !== null && !PLAIN.test(repo?.package ?? ''))
+      bad(`${at}.package`, 'must be null or a plain name');
     for (const key of ['install', 'test']) {
       if (repo?.[key] !== null && !isCommand(repo?.[key])) bad(`${at}.${key}`, 'must be null or a list of strings');
     }
