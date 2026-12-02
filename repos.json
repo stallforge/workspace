@@ -21,6 +21,30 @@
       "test": ["npm", "test"]
     },
     {
+      "name": "runtime",
+      "dir": "runtime",
+      "remote": "runtime.git",
+      "package": null,
+      "install": ["npm", "ci", "--ignore-scripts"],
+      "test": ["npm", "test"]
+    },
+    {
+      "name": "plugin-template",
+      "dir": "plugin-template",
+      "remote": "plugin-template.git",
+      "package": null,
+      "install": ["npm", "ci", "--ignore-scripts"],
+      "test": ["npm", "test"]
+    },
+    {
+      "name": "cli",
+      "dir": "cli",
+      "remote": "cli.git",
+      "package": null,
+      "install": ["npm", "ci", "--ignore-scripts"],
+      "test": ["npm", "test"]
+    },
+    {
       "name": "workspace",
       "dir": "workspace",
       "remote": "workspace.git",
