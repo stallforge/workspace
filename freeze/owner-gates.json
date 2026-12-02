@@ -30,6 +30,10 @@
     "main_protected": true,
     "signing_key_registered": true,
     "cross_repo_token_set": true,
-    "trusted_publishing_configured": true
+    "trusted_publishing_configured": true,
+    "runtime_cli_template_repositories_pushed": true,
+    "platform_0_2_0_published": true,
+    "cli_and_template_first_publish_done": true,
+    "package_list_approved": true
   }
 }

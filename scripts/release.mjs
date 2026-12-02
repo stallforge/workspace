@@ -1,15 +1,18 @@
 // Prepares and verifies a lockstep release. It never pushes, never publishes and never reads a token.
-// Usage: node scripts/release.mjs --version <x.y.z> [--mode dry-run|prepare|tag] [--root <folder>] [--manifest <file>]
+// Usage: node scripts/release.mjs --version <x.y.z> [--mode dry-run|prepare|tag] [--group name=x.y.z] [--only a,b]
+//   [--root <folder>] [--manifest <file>]
 //   dry-run (default): runs every check and every test command, changes nothing, writes a receipt under .local/.
 //   prepare: needs a receipt that matches the current heads; sets the version and makes one signed commit per repository.
 //   tag: run on main after the owner merged; makes signed annotated tags and prints the push commands.
 // Publishing is done by the publish workflow in each repository through npm trusted publishing.
 import fs from 'node:fs';
 import path from 'node:path';
+import { groupOf, lockstepByGroup, parseGroupVersions, versionFor, versionStatus } from './lib/groups.mjs';
 import { arg, context, git, isMain, runCommand, WORKSPACE_DIR } from './lib/repos.mjs';
 
 export const RECEIPT_FILE = path.join(WORKSPACE_DIR, '.local', 'release-dry-run.json');
 const TOKEN_TEXT = /NPM_TOKEN|NODE_AUTH_TOKEN|_authToken/;
+const LINK_SECTIONS = ['dependencies', 'optionalDependencies', 'peerDependencies'];
 
 const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 function readJson(file) {
@@ -19,6 +22,17 @@ function readJson(file) {
     return null;
   }
 }
+
+const allArgs = (argv, name) => {
+  const out = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === name && argv[i + 1] && !argv[i + 1].startsWith('--')) {
+      out.push(argv[i + 1]);
+      i += 1;
+    }
+  }
+  return out;
+};
 
 export function parseVersion(text) {
   const found = /^(\d+)\.(\d+)\.(\d+)$/.exec(text ?? '');
@@ -42,17 +56,35 @@ export function changelogSection(text, version) {
     .trim();
 }
 
-function inspectRepos(root, manifest, version, mode) {
+function fileLinks(pkg) {
+  const found = [];
+  for (const section of LINK_SECTIONS) {
+    for (const [name, spec] of Object.entries(pkg?.[section] ?? {})) {
+      if (typeof spec === 'string' && spec.startsWith('file:')) found.push(`${section}:${name}`);
+    }
+  }
+  return found;
+}
+
+function inspectRepos(root, manifest, version, mode, groupVersions = {}, only = null) {
   const checks = [];
   const add = (id, repo, ok, detail = '') => checks.push({ id, repo, ok, detail });
-  const target = parseVersion(version);
-  const repos = manifest.repositories.filter((repo) => repo.package !== null);
+  let repos = manifest.repositories.filter((repo) => repo.package !== null);
+  if (only !== null) {
+    const unknown = only.filter((name) => !repos.some((repo) => repo.name === name));
+    if (unknown.length > 0) throw new Error(`unknown repository in --only: ${unknown.join(', ')}`);
+    repos = repos.filter((repo) => only.includes(repo.name));
+  }
   const heads = {};
-  const versions = {};
+  const versionRows = [];
   const wantBranch = mode === 'tag' ? 'main' : manifest.branch;
-  add('version-format', '-', target !== null, 'the version must look like 0.2.0');
+  const wants = [...new Set(repos.map((repo) => versionFor(repo, version, groupVersions)))];
+  for (const want of wants.length > 0 ? wants : [version]) {
+    add('version-format', '-', parseVersion(want) !== null, 'the version must look like 0.2.0');
+  }
   add('packages', '-', repos.length > 0, 'repos.json lists no package repository');
   for (const repo of repos) {
+    const want = versionFor(repo, version, groupVersions);
     const dir = path.join(root, repo.dir);
     if (!fs.existsSync(path.join(dir, '.git'))) {
       add('folder', repo.name, false, `${repo.dir} is not a git repository`);
@@ -72,12 +104,34 @@ function inspectRepos(root, manifest, version, mode) {
         pkg.private !== true,
         'package.json has private set; the owner clears it at the freeze gate',
       );
-      versions[repo.name] = pkg.version;
+      versionRows.push({ repo: repo.name, group: groupOf(repo), version: pkg.version });
+      const tagged = git(dir, ['tag', '--list', `v${pkg.version}`]).out !== '';
+      const status = versionStatus({ current: pkg.version, target: want, tagged });
+      if (mode === 'tag') {
+        add('version-set', repo.name, pkg.version === want, `package.json says ${pkg.version}, expected ${want}`);
+      } else {
+        const detail =
+          status === 'first-release'
+            ? `${pkg.version} equals ${want} (first release)`
+            : status === 'ok'
+              ? `${pkg.version} is below ${want}`
+              : `${pkg.version} is not below ${want}`;
+        add('version-newer', repo.name, status !== 'not-newer', detail);
+      }
+      if (mode === 'tag') {
+        const links = fileLinks(pkg);
+        add(
+          'links-pinned',
+          repo.name,
+          links.length === 0,
+          links.length === 0 ? '' : `file links remain; run node scripts/pin-links.mjs --repo ${repo.name}`,
+        );
+      }
     }
     const log = readText(path.join(dir, 'CHANGELOG.md'));
-    const section = log === null || target === null ? null : changelogSection(log, version);
-    const detail = `CHANGELOG.md needs a section for ${version} with a Migration notes heading`;
-    add('changelog', repo.name, section !== null && section.includes('### Migration notes'), detail);
+    const section = log === null || parseVersion(want) === null ? null : changelogSection(log, want);
+    const detail = `CHANGELOG.md needs a section for ${want} with a Migration notes heading`;
+    add('changelog', repo.name, section?.includes('### Migration notes'), detail);
     const flow = readText(path.join(dir, '.github', 'workflows', 'publish.yml'));
     const flowOk = flow !== null && /id-token:\s*write/.test(flow) && !TOKEN_TEXT.test(flow);
     add('publish-workflow', repo.name, flowOk, 'publish.yml must exist, request id-token write and name no token');
@@ -89,7 +143,7 @@ function inspectRepos(root, manifest, version, mode) {
       git(dir, ['config', '--get', 'user.signingkey']).out !== '',
       'user.signingkey is not set',
     );
-    add('tag-free', repo.name, git(dir, ['tag', '--list', `v${version}`]).out === '', `tag v${version} already exists`);
+    add('tag-free', repo.name, git(dir, ['tag', '--list', `v${want}`]).out === '', `tag v${want} already exists`);
     if (mode === 'dry-run') {
       if (repo.test === null) add('tests', repo.name, false, 'no test command in repos.json');
       else {
@@ -103,28 +157,25 @@ function inspectRepos(root, manifest, version, mode) {
       }
     }
   }
-  const found = [...new Set(Object.values(versions))];
-  add('lockstep', '-', found.length <= 1, `package versions differ: ${JSON.stringify(versions)}`);
-  if (found.length === 1 && target) {
-    if (mode === 'tag')
-      add('version-set', '-', found[0] === version, `package.json says ${found[0]}, expected ${version}`);
-    else {
-      const current = parseVersion(found[0]);
-      add(
-        'version-newer',
-        '-',
-        current !== null && compareVersions(current, target) < 0,
-        `${found[0]} is not below ${version}`,
-      );
+  const badGroups = lockstepByGroup(versionRows);
+  if (badGroups.length === 0) {
+    add('lockstep', '-', true, versionRows.map((row) => `${row.group} ${row.version}`).join(', '));
+  } else {
+    for (const item of badGroups) {
+      add('lockstep', '-', false, `group ${item.group} versions differ: ${JSON.stringify(item.versions)}`);
     }
   }
   return { checks, heads, repos };
 }
 
-function receiptCheck(file, version, heads) {
+function receiptCheck(file, version, heads, groupVersions, only) {
   const receipt = readJson(file);
   const same =
-    receipt !== null && receipt.version === version && JSON.stringify(receipt.heads) === JSON.stringify(heads);
+    receipt !== null &&
+    receipt.version === version &&
+    JSON.stringify(receipt.groups ?? {}) === JSON.stringify(groupVersions) &&
+    JSON.stringify(receipt.only ?? null) === JSON.stringify(only) &&
+    JSON.stringify(receipt.heads) === JSON.stringify(heads);
   return {
     id: 'receipt',
     repo: '-',
@@ -136,6 +187,11 @@ function receiptCheck(file, version, heads) {
 function prepareRepo(root, repo, version, result) {
   const dir = path.join(root, repo.dir);
   const file = path.join(dir, 'package.json');
+  const current = readJson(file)?.version;
+  if (current === version) {
+    result.steps.push(`already at ${version} in ${repo.dir}`);
+    return;
+  }
   const bumped = fs
     .readFileSync(file, 'utf8')
     .replace(/^(\s*"version":\s*")[^"]*(")/m, (_m, a, b) => `${a}${version}${b}`);
@@ -168,10 +224,18 @@ function tagRepo(root, repo, version, result) {
   result.steps.push(`tagged v${version} in ${repo.dir}`);
 }
 
-export function runRelease({ root, manifest, version, mode = 'dry-run', receiptFile = RECEIPT_FILE }) {
+export function runRelease({
+  root,
+  manifest,
+  version,
+  mode = 'dry-run',
+  receiptFile = RECEIPT_FILE,
+  groupVersions = {},
+  only = null,
+}) {
   if (!['dry-run', 'prepare', 'tag'].includes(mode)) throw new Error(`unknown mode ${mode}`);
-  const { checks, heads, repos } = inspectRepos(root, manifest, version, mode);
-  if (mode === 'prepare') checks.push(receiptCheck(receiptFile, version, heads));
+  const { checks, heads, repos } = inspectRepos(root, manifest, version, mode, groupVersions, only);
+  if (mode === 'prepare') checks.push(receiptCheck(receiptFile, version, heads, groupVersions, only));
   const failed = checks.filter((check) => !check.ok);
   const result = { ok: failed.length === 0, mode, version, checks, failed, steps: [] };
   if (!result.ok) {
@@ -181,21 +245,24 @@ export function runRelease({ root, manifest, version, mode = 'dry-run', receiptF
   try {
     if (mode === 'dry-run') {
       fs.mkdirSync(path.dirname(receiptFile), { recursive: true });
-      fs.writeFileSync(receiptFile, `${JSON.stringify({ version, heads }, null, 2)}\n`);
-      result.steps.push(`would set the version ${version} in: ${repos.map((repo) => repo.dir).join(', ')}`);
+      fs.writeFileSync(receiptFile, `${JSON.stringify({ version, groups: groupVersions, only, heads }, null, 2)}\n`);
       result.steps.push(
-        `would commit "chore: release ${version}" in each, signed and signed off, on ${manifest.branch}`,
+        `would set versions in: ${repos.map((repo) => `${repo.dir}@${versionFor(repo, version, groupVersions)}`).join(', ')}`,
+      );
+      result.steps.push(
+        `would commit a release message in each that needs a bump, signed and signed off, on ${manifest.branch}`,
       );
       result.steps.push('then the owner merges each repository into main by pull request');
-      result.steps.push(`then run this script with --mode tag on main to make signed annotated tags v${version}`);
+      result.steps.push('then run this script with --mode tag on main to make signed annotated tags');
       result.steps.push('then the owner pushes each tag in order; the publish workflow does the publishing');
     } else if (mode === 'prepare') {
-      for (const repo of repos) prepareRepo(root, repo, version, result);
+      for (const repo of repos) prepareRepo(root, repo, versionFor(repo, version, groupVersions), result);
     } else {
-      for (const repo of repos) tagRepo(root, repo, version, result);
+      for (const repo of repos) tagRepo(root, repo, versionFor(repo, version, groupVersions), result);
       for (const repo of repos) {
+        const want = versionFor(repo, version, groupVersions);
         result.steps.push(
-          `git -C ${path.join(root, repo.dir)} push origin v${version}  (wait for the previous publish job first)`,
+          `git -C ${path.join(root, repo.dir)} push origin v${want}  (wait for the previous publish job first)`,
         );
       }
     }
@@ -214,11 +281,20 @@ export function runRelease({ root, manifest, version, mode = 'dry-run', receiptF
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   const { root, manifest } = context(argv);
+  const onlyText = arg(argv, '--only');
   const result = runRelease({
     root,
     manifest,
     version: arg(argv, '--version'),
     mode: arg(argv, '--mode') ?? 'dry-run',
+    groupVersions: parseGroupVersions(allArgs(argv, '--group')),
+    only:
+      onlyText === null
+        ? null
+        : onlyText
+            .split(',')
+            .map((name) => name.trim())
+            .filter(Boolean),
   });
   for (const check of result.checks)
     console.log(`${check.ok ? 'ok  ' : 'FAIL'} ${check.id} ${check.repo}${check.ok ? '' : `: ${check.detail}`}`);

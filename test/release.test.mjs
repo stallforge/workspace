@@ -86,7 +86,12 @@ test('a dry run changes nothing and writes a receipt tied to the current heads',
   );
   const result = f.run();
   assert.equal(result.ok, true, JSON.stringify(result.failed));
-  assert.deepEqual(JSON.parse(fs.readFileSync(f.receipt, 'utf8')), { version: '0.2.0', heads });
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.receipt, 'utf8')), {
+    version: '0.2.0',
+    groups: {},
+    only: null,
+    heads,
+  });
   for (const item of f.manifest.repositories) {
     assert.equal(git(f.dir(item.dir), 'status', '--porcelain'), '');
     assert.equal(git(f.dir(item.dir), 'tag', '--list'), '');
@@ -132,7 +137,90 @@ failing.forEach(([id, change], index) => {
 test('a version that is badly formed or not newer fails', (t) => {
   const f = fixture(t);
   assert.ok(f.run({ version: '1.2' }).failed.some((check) => check.id === 'version-format'));
+  // Equal to the current version is a first release until tagged; tag it first so the rule fails.
+  git(f.dir('contracts'), 'tag', 'v0.1.0');
+  git(f.dir('plugin-sdk'), 'tag', 'v0.1.0');
   assert.ok(f.run({ version: '0.1.0' }).failed.some((check) => check.id === 'version-newer'));
+});
+
+function addRepo(f, name, { group, version }) {
+  const dir = path.join(f.root, name);
+  fs.mkdirSync(path.join(dir, '.github', 'workflows'), { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'active-dev', dir]);
+  fs.writeFileSync(
+    path.join(dir, 'package.json'),
+    `${JSON.stringify({ name: `@acme/${name}`, version, type: 'module' }, null, 2)}\n`,
+  );
+  fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), CHANGELOG.replace('## 0.2.0', `## ${version}`));
+  fs.writeFileSync(path.join(dir, '.github', 'workflows', 'publish.yml'), TEMPLATE);
+  for (const [key, value] of [
+    ['user.signingkey', 'unused'],
+    ['gpg.format', 'ssh'],
+    ['commit.gpgsign', 'false'],
+  ])
+    git(dir, 'config', key, value);
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'start');
+  f.manifest.repositories.push({
+    name,
+    dir: name,
+    remote: `${name}.git`,
+    package: name,
+    group,
+    install: null,
+    test: ['node', '-e', 'process.exit(0)'],
+  });
+}
+const atTarget = (f, name, version) =>
+  f.put(name, 'package.json', (x) => x.replace(/"version": "[^"]*"/, `"version": "${version}"`));
+
+test('two groups release at different versions, and a version already at its target passes as a first release', (t) => {
+  const f = fixture(t);
+  atTarget(f, 'contracts', '0.2.0');
+  atTarget(f, 'plugin-sdk', '0.2.0');
+  addRepo(f, 'cli', { group: 'tools', version: '0.1.0' });
+  const result = f.run({ groupVersions: { tools: '0.1.0' } });
+  assert.equal(result.ok, true, JSON.stringify(result.failed));
+  assert.ok(result.checks.some((check) => check.id === 'version-newer' && check.detail.includes('first release')));
+});
+
+test('a different version inside one group fails lockstep, and an existing tag turns a first release into not-newer', (t) => {
+  const f = fixture(t);
+  atTarget(f, 'contracts', '0.2.0');
+  atTarget(f, 'plugin-sdk', '0.2.1');
+  assert.ok(f.run().failed.some((check) => check.id === 'lockstep'));
+  atTarget(f, 'plugin-sdk', '0.2.0');
+  git(f.dir('contracts'), 'tag', 'v0.2.0');
+  assert.ok(f.run().failed.some((check) => check.id === 'version-newer'));
+});
+
+test('--only limits the repositories examined and an unknown name is an error', (t) => {
+  const f = fixture(t);
+  atTarget(f, 'contracts', '0.2.0');
+  const result = f.run({ only: ['contracts'] });
+  assert.equal(result.ok, true, JSON.stringify(result.failed));
+  assert.ok(result.checks.every((check) => check.repo === '-' || check.repo === 'contracts'));
+  assert.throws(() => f.run({ only: ['nope'] }), /unknown repository/);
+});
+
+test('tag mode refuses a package that still has a file link, and prepare makes no commit for a repository already at its target', {
+  skip: skipSigning,
+}, (t) => {
+  const f = fixture(t);
+  atTarget(f, 'contracts', '0.2.0');
+  atTarget(f, 'plugin-sdk', '0.2.0');
+  f.put('plugin-sdk', 'package.json', (x) =>
+    x.replace('"type"', '"dependencies": { "@acme/contracts": "file:../contracts" },\n  "type"'),
+  );
+  const heads = () => git(f.dir('contracts'), 'rev-parse', 'HEAD');
+  assert.equal(f.run().ok, true);
+  const before = heads();
+  assert.equal(f.run({ mode: 'prepare' }).ok, true);
+  assert.equal(heads(), before, 'no commit for a repository already at its target');
+  git(f.dir('contracts'), 'checkout', '-q', '-b', 'main');
+  git(f.dir('plugin-sdk'), 'checkout', '-q', '-b', 'main');
+  const tagged = f.run({ mode: 'tag' });
+  assert.ok(tagged.failed.some((check) => check.id === 'links-pinned' && check.repo === 'plugin-sdk'));
 });
 
 test('prepare refuses without a receipt and with a stale receipt', (t) => {

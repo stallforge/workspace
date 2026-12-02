@@ -5,14 +5,20 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  checkCiMatrix,
+  checkLinksPinned,
   checkLockstep,
+  checkLockstepGroups,
   checkMoneyGate,
   checkNameGate,
+  checkNoShapePending,
   checkOwnerActions,
+  checkPhaseOwnerActions,
   checkPrivate,
   checkSuites,
   checkWorkspaceArtifacts,
   exitCode,
+  main,
   result,
   verdict,
   WORKSPACE_ARTIFACTS,
@@ -137,6 +143,91 @@ test('gate: a missing file of the workspace plan is a blocked gap, never a failu
   assert.ok(WORKSPACE_ARTIFACTS.includes('repos.json') && WORKSPACE_ARTIFACTS.includes('templates/publish.yml'));
 });
 
+test('lockstep groups pass when each group is consistent and fail when a member differs', () => {
+  const ok = [
+    { repo: 'a', group: 'platform', version: '0.2.0' },
+    { repo: 'b', group: 'platform', version: '0.2.0' },
+    { repo: 'c', group: 'tools', version: '0.1.0' },
+  ];
+  assert.equal(checkLockstepGroups(ok).status, 'pass');
+  assert.equal(checkLockstepGroups([...ok, { repo: 'd', group: 'tools', version: '0.1.1' }]).status, 'fail');
+});
+
+test('no-shape-pending passes a full report and fails for pending, failing or missing slots', () => {
+  const expected = ['a', 'b'];
+  assert.equal(
+    checkNoShapePending(
+      {
+        slots: [
+          { slot: 'a', ok: true, pending: false },
+          { slot: 'b', ok: true, pending: false },
+        ],
+      },
+      expected,
+    ).status,
+    'pass',
+  );
+  assert.equal(
+    checkNoShapePending(
+      {
+        slots: [
+          { slot: 'a', ok: true, pending: true },
+          { slot: 'b', ok: true, pending: false },
+        ],
+      },
+      expected,
+    ).status,
+    'fail',
+  );
+  assert.equal(
+    checkNoShapePending(
+      {
+        slots: [
+          { slot: 'a', ok: false, pending: false, failed: ['shape'] },
+          { slot: 'b', ok: true, pending: false },
+        ],
+      },
+      expected,
+    ).status,
+    'fail',
+  );
+  assert.equal(checkNoShapePending({ slots: [{ slot: 'a', ok: true, pending: false }] }, expected).status, 'fail');
+});
+
+test('ci-matrix requires both Node versions, the assert step, and no continue-on-error', () => {
+  const good =
+    'matrix:\n        node: ["26.13.0", "24.15.0"]\n      - name: Confirm\n        env:\n          EXPECTED: ${{ matrix.node }}\n        run: node -e "process.versions.node"';
+  assert.equal(checkCiMatrix({ contracts: good, sdk: good }).status, 'pass');
+  assert.equal(checkCiMatrix({ contracts: good.replace('24.15.0', '24.0.0'), sdk: good }).status, 'fail');
+  assert.equal(checkCiMatrix({ contracts: `${good}\ncontinue-on-error: true`, sdk: good }).status, 'fail');
+  assert.equal(checkCiMatrix({ contracts: good.replace('EXPECTED', 'WANTED'), sdk: good }).status, 'fail');
+  assert.equal(checkCiMatrix({ contracts: null, sdk: good }).status, 'fail');
+});
+
+test('links-pinned warns without a release and fails with one; phase owner actions warn until all four are true', () => {
+  const open = [{ name: '@acme/sdk', private: false, links: ['file:../contracts'] }];
+  assert.equal(checkLinksPinned(open, undefined).status, 'warn');
+  assert.equal(checkLinksPinned(open, '0.2.0').status, 'fail');
+  assert.equal(checkLinksPinned([], '0.2.0').status, 'pass');
+  assert.equal(checkPhaseOwnerActions({ owner_actions: {} }).status, 'warn');
+  assert.equal(
+    checkPhaseOwnerActions({
+      owner_actions: {
+        runtime_cli_template_repositories_pushed: true,
+        platform_0_2_0_published: true,
+        cli_and_template_first_publish_done: true,
+        package_list_approved: true,
+      },
+    }).status,
+    'pass',
+  );
+});
+
+test('the real freeze script with --skip-tests exits 2 and prints tests NOT RUN', () => {
+  const code = main(['--repos', path.resolve(here, '../..'), '--skip-tests']);
+  assert.equal(code, 2);
+});
+
 test('the shipped gate file has the expected shape and is valid JSON', () => {
   const gates = JSON.parse(fs.readFileSync(path.join(here, '../freeze/owner-gates.json'), 'utf8'));
   assert.equal(gates.format, 1);
@@ -169,7 +260,12 @@ test('the owner-actions list names every owner step, including the first push an
     'trusted publishing',
     'spot-check',
     'owner-gates.json',
+    'Steps added by the runtime release',
+    'runtime_cli_template_repositories_pushed',
+    'package_list_approved',
+    'cli_and_template_first_publish_done',
+    'platform_0_2_0_published',
   ]) {
-    assert.ok(text.toLowerCase().includes(needle.toLowerCase()), needle);
+    assert.ok(text.includes(needle) || text.toLowerCase().includes(needle.toLowerCase()), needle);
   }
 });

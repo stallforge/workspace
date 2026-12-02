@@ -10,8 +10,8 @@
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.mjs\"",
-    "lint": "biome check .",
-    "format": "biome check --write .",
+    "lint": "node scripts/run-biome.mjs",
+    "format": "node scripts/run-biome.mjs --write",
     "plan-ids:check": "node ../contracts/tools/no-plan-ids.mjs --root .",
     "sync": "node scripts/sync.mjs",
     "test:all": "node scripts/test-all.mjs --install",

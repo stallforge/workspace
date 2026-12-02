@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { groupOf, lockstepByGroup } from './lib/groups.mjs';
+import { findLinks } from './pin-links.mjs';
 
 export const result = (id, status, message) => ({ id, status, message });
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
@@ -102,6 +104,89 @@ export function checkOwnerActions(gates) {
     : result('owner-actions', 'warn', `open owner actions: ${open.join(', ')} (see freeze/OWNER-ACTIONS.md)`);
 }
 
+export const PHASE_REPOS = ['contracts', 'plugin-sdk', 'workspace', 'runtime', 'cli', 'plugin-template'];
+export const PHASE_NODES = ['26.13.0', '24.15.0'];
+export const PHASE_OWNER_ACTIONS = [
+  'runtime_cli_template_repositories_pushed',
+  'platform_0_2_0_published',
+  'cli_and_template_first_publish_done',
+  'package_list_approved',
+];
+
+// versions: [{ repo, group, version }] including { repo: 'public-surface', group: 'platform', version }.
+export function checkLockstepGroups(versions) {
+  const bad = lockstepByGroup(versions);
+  return bad.length === 0
+    ? result(
+        'lockstep-versions',
+        'pass',
+        [...new Set(versions.map((item) => `${item.group} ${item.version}`))].join(', '),
+      )
+    : result('lockstep-versions', 'fail', `versions differ inside a group: ${JSON.stringify(bad)}`);
+}
+
+// report: { slots: [{ slot, ok, pending, failed }] }; expected: the slot names of the registry.
+export function checkNoShapePending(report, expected) {
+  const seen = new Set((report?.slots ?? []).map((item) => item.slot));
+  const missing = expected.filter((name) => !seen.has(name));
+  const pending = (report?.slots ?? []).filter((item) => item.pending).map((item) => item.slot);
+  const failing = (report?.slots ?? [])
+    .filter((item) => !item.ok && !item.pending)
+    .map((item) => `${item.slot} (${(item.failed ?? []).join(', ')})`);
+  if (missing.length + pending.length + failing.length === 0) {
+    return result(
+      'no-shape-pending',
+      'pass',
+      `${expected.length} slots run on their reference plugins, none reports shape pending`,
+    );
+  }
+  return result(
+    'no-shape-pending',
+    'fail',
+    `pending: ${pending.join(', ') || 'none'}; failing: ${failing.join(', ') || 'none'}; not run: ${missing.join(', ') || 'none'}`,
+  );
+}
+
+// files: { repoName: text of .github/workflows/ci.yml or null }
+export function checkCiMatrix(files, nodes = PHASE_NODES) {
+  const problems = [];
+  for (const [repo, text] of Object.entries(files)) {
+    if (text === null) problems.push(`${repo}: no ci workflow`);
+    else {
+      for (const node of nodes)
+        if (!text.includes(`"${node}"`)) problems.push(`${repo}: Node ${node} is not in the matrix`);
+      if (text.includes('continue-on-error')) problems.push(`${repo}: continue-on-error hides a failure`);
+      if (!text.includes('process.versions.node') || !text.includes('EXPECTED')) {
+        problems.push(`${repo}: no step asserts the Node version that runs`);
+      }
+    }
+  }
+  return problems.length === 0
+    ? result(
+        'ci-matrix',
+        'pass',
+        `${Object.keys(files).length} workflows run Node ${nodes.join(' and ')} with a version assert`,
+      )
+    : result('ci-matrix', 'fail', problems.join('; '));
+}
+
+// packages: [{ name, private, links: [...] }]. release is the requested version or undefined.
+export function checkLinksPinned(packages, release) {
+  const open = packages
+    .filter((item) => item.private !== true && item.links.length > 0)
+    .map((item) => `${item.name} (${item.links.join(', ')})`);
+  if (open.length === 0) return result('links-pinned', 'pass', 'no published package depends on a file link');
+  return result('links-pinned', release ? 'fail' : 'warn', `file links remain in: ${open.join('; ')}`);
+}
+
+export function checkPhaseOwnerActions(gates) {
+  const done = gates?.owner_actions ?? {};
+  const open = PHASE_OWNER_ACTIONS.filter((key) => done[key] !== true);
+  return open.length === 0
+    ? result('phase-owner-actions', 'pass', 'every phase owner action is recorded as done')
+    : result('phase-owner-actions', 'warn', `open owner actions: ${open.join(', ')} (see freeze/OWNER-ACTIONS.md)`);
+}
+
 // The tools and files the workspace plan delivers. A missing one is a gap to record, not a failure here, so the
 // name gate can still stop the first run with exit code 2.
 export const WORKSPACE_ARTIFACTS = [
@@ -163,10 +248,11 @@ export function main(argv) {
   const release = flagValue(argv, '--release');
   const dir = (name) => path.join(repos, name);
   const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
   const gates = readJson(path.join(here, '../freeze/owner-gates.json'));
   const results = [];
 
-  for (const name of ['contracts', 'plugin-sdk', 'workspace']) {
+  for (const name of PHASE_REPOS) {
     if (!fs.existsSync(path.join(dir(name), '.git')))
       results.push(result(`repository-${name}`, 'fail', `${dir(name)} is not a git repository`));
   }
@@ -175,6 +261,7 @@ export function main(argv) {
   const contracts = dir('contracts');
   const sdk = dir('plugin-sdk');
   const workspace = dir('workspace');
+  const runtime = dir('runtime');
   results.push(run('contract-files-listed', 'node', ['tools/surface-files.mjs', '--check', '--root', '.'], contracts));
   results.push(run('sdk-surface-current', 'node', ['tools/surface-sync.mjs', '--check'], sdk));
   results.push(
@@ -193,11 +280,10 @@ export function main(argv) {
       fs.existsSync(suiteDir) ? fs.readdirSync(suiteDir).filter((file) => file.endsWith('.suite.mjs')) : [],
     ),
   );
-  for (const [name, folder] of [
-    ['contracts', contracts],
-    ['plugin-sdk', sdk],
-    ['workspace', workspace],
-  ]) {
+  results.push(run('slot-shapes-sync', 'node', ['tools/slot-shapes-sync.mjs', '--check'], contracts));
+  results.push(run('slot-suites-generator', 'node', ['tools/gen-slot-suites.mjs', '--check'], sdk));
+  for (const name of PHASE_REPOS) {
+    const folder = dir(name);
     results.push(
       run(`brand-check-${name}`, 'node', [path.join(contracts, 'tools/brand-check.mjs'), '--root', folder], folder),
     );
@@ -207,26 +293,67 @@ export function main(argv) {
   }
   if (argv.includes('--skip-tests')) {
     results.push(result('tests', 'not_run', 'skipped by --skip-tests'));
+    results.push(result('runtime-checks', 'not_run', 'skipped by --skip-tests'));
+    results.push(result('conformance-both-hosts', 'not_run', 'skipped by --skip-tests'));
   } else {
-    results.push(run('tests-contracts', 'npm', ['--prefix', contracts, 'test'], contracts));
-    results.push(run('tests-plugin-sdk', 'npm', ['--prefix', sdk, 'test'], sdk));
+    for (const name of ['contracts', 'plugin-sdk', 'runtime', 'cli', 'plugin-template']) {
+      results.push(run(`tests-${name}`, 'npm', ['--prefix', dir(name), 'test'], dir(name)));
+    }
     results.push(run('tests-workspace', 'node', ['--test', 'test/**/*.test.mjs'], workspace));
+    results.push(run('runtime-checks', 'npm', ['run', 'check:all'], runtime));
+    results.push(run('conformance-both-hosts', 'node', ['--test', 'test/conformance.test.mjs'], runtime));
   }
 
-  const packages = [readJson(path.join(contracts, 'package.json')), readJson(path.join(sdk, 'package.json'))];
-  const surface = readJson(path.join(contracts, 'public-surface.json'));
-  results.push(
-    checkLockstep({
-      contracts: packages[0].version,
-      'plugin-sdk': packages[1].version,
-      'public-surface': surface.version,
-    }),
+  const shapeRan = spawnSync(
+    process.execPath,
+    [path.join(here, 'slot-shape-report.mjs'), '--sdk', sdk, '--contracts', contracts],
+    { encoding: 'utf8' },
   );
+  let shapeReport = { slots: [] };
+  try {
+    shapeReport = JSON.parse(shapeRan.stdout ?? '{}');
+  } catch {
+    shapeReport = { slots: [] };
+  }
+  if (shapeRan.error) {
+    results.push(result('no-shape-pending', 'fail', `could not run: ${shapeRan.error.message}`));
+  } else {
+    results.push(checkNoShapePending(shapeReport, slotNames));
+  }
+
+  const manifest = readJson(path.join(workspace, 'repos.json'));
+  const packageRepos = manifest.repositories.filter((repo) => repo.package !== null);
+  const packages = packageRepos.map((repo) => readJson(path.join(dir(repo.dir), 'package.json')));
+  const surface = readJson(path.join(contracts, 'public-surface.json'));
+  const versionRows = [
+    ...packageRepos.map((repo, index) => ({
+      repo: repo.name,
+      group: groupOf(repo),
+      version: packages[index].version,
+    })),
+    { repo: 'public-surface', group: 'platform', version: surface.version },
+  ];
+  results.push(checkLockstepGroups(versionRows));
+
+  const ciFiles = {};
+  for (const name of ['contracts', 'plugin-sdk', 'runtime', 'cli', 'plugin-template']) {
+    ciFiles[name] = readText(path.join(dir(name), '.github/workflows/ci.yml'));
+  }
+  results.push(checkCiMatrix(ciFiles));
+
+  const linkPackages = packageRepos.map((repo, index) => ({
+    name: packages[index].name,
+    private: packages[index].private === true,
+    links: findLinks(packages[index]).map((link) => link.spec),
+  }));
+  results.push(checkLinksPinned(linkPackages, release));
+
   const name = checkNameGate(gates);
   results.push(name);
   results.push(checkPrivate(packages, name.status));
   results.push(checkMoneyGate(gates, fs.readFileSync(path.join(contracts, 'specs/money.md'), 'utf8'), release));
   results.push(checkOwnerActions(gates));
+  results.push(checkPhaseOwnerActions(gates));
 
   // The workspace file has a neutral name that carries no brand literal.
   const codeWorkspace = path.join(repos, WORKSPACE_FILE);
@@ -235,20 +362,23 @@ export function main(argv) {
   results.push(checkWorkspaceArtifacts(missing));
   if (fs.existsSync(codeWorkspace)) {
     const folders = readJson(codeWorkspace).folders.map((folder) => folder.path);
-    const absent = ['contracts', 'plugin-sdk', 'workspace'].filter((name2) => !folders.includes(name2));
+    const absent = PHASE_REPOS.filter((name2) => !folders.includes(name2));
     results.push(
       absent.length === 0
-        ? result('workspace-file', 'pass', 'lists the three repositories')
+        ? result('workspace-file', 'pass', `lists the ${PHASE_REPOS.length} repositories`)
         : result('workspace-file', 'fail', `missing folders: ${absent.join(', ')}`),
     );
   }
   const reposJson = path.join(workspace, 'repos.json');
   if (fs.existsSync(reposJson)) {
     const names = fs.readFileSync(reposJson, 'utf8');
+    const listed = PHASE_REPOS.every(
+      (name2) => names.includes(`"name": "${name2}"`) || names.includes(`"name":"${name2}"`),
+    );
     results.push(
-      names.includes('contracts') && names.includes('plugin-sdk')
+      listed
         ? result('repos-json', 'pass', 'names the repositories')
-        : result('repos-json', 'fail', 'repos.json does not name contracts and plugin-sdk'),
+        : result('repos-json', 'fail', 'repos.json does not name every phase repository'),
     );
   }
   return finish(argv, results);
