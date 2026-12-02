@@ -6,10 +6,23 @@
     "owner_waiver": null
   },
   "money_spot_check": {
-    "done": false,
-    "by": null,
-    "date": null,
-    "vectors_checked": []
+    "done": true,
+    "by": "jeenlabs",
+    "date": "2026-12-02",
+    "vectors_checked": [
+      "v01",
+      "v03",
+      "v06",
+      "v09",
+      "v11",
+      "v17",
+      "v21",
+      "v26",
+      "v40",
+      "v45",
+      "v47",
+      "v56"
+    ]
   },
   "owner_actions": {
     "github_repositories_created": true,
