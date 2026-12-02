@@ -27,7 +27,17 @@ test('the real repos.json is valid, ordered and carries no credential', () => {
     ['planning', 'contracts', 'plugin-sdk', 'runtime', 'plugin-template', 'cli', 'workspace'],
   );
   assert.equal(manifest.repositories[0].remote, null);
-  for (const item of manifest.repositories.filter((entry) => entry.package !== null)) {
+  const packages = Object.fromEntries(
+    manifest.repositories.filter((entry) => entry.package !== null).map((entry) => [entry.name, entry]),
+  );
+  assert.deepEqual(Object.keys(packages).sort(), ['cli', 'contracts', 'plugin-sdk', 'plugin-template']);
+  assert.equal(packages.contracts.group, 'platform');
+  assert.equal(packages['plugin-sdk'].group, 'platform');
+  assert.equal(packages.cli.group, 'tools');
+  assert.equal(packages['plugin-template'].group, 'tools');
+  assert.equal(packages.cli.package, 'cli');
+  assert.equal(packages['plugin-template'].package, 'plugin-template');
+  for (const item of Object.values(packages)) {
     assert.ok(item.install && item.test, `${item.name} needs install and test commands`);
   }
   assert.equal(/:\/\/[^"]*@/.test(fs.readFileSync(path.join(WORKSPACE_DIR, 'repos.json'), 'utf8')), false);
