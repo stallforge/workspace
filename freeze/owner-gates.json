@@ -30,6 +30,6 @@
     "main_protected": true,
     "signing_key_registered": true,
     "cross_repo_token_set": true,
-    "trusted_publishing_configured": false
+    "trusted_publishing_configured": true
   }
 }
