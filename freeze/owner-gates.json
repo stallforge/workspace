@@ -2,7 +2,7 @@
   "format": 1,
   "note": "Edited only by the owner. A tool or an assistant must not change these values.",
   "name": {
-    "npm_scope_registered": false,
+    "npm_scope_registered": true,
     "owner_waiver": null
   },
   "money_spot_check": {
