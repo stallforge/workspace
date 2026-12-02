@@ -31,6 +31,15 @@
       "test": ["npm", "test"]
     },
     {
+      "name": "database-postgres",
+      "dir": "database-postgres",
+      "remote": "database-postgres.git",
+      "package": "database-postgres",
+      "group": "plugins",
+      "install": ["npm", "ci", "--ignore-scripts"],
+      "test": ["npm", "test"]
+    },
+    {
       "name": "plugin-template",
       "dir": "plugin-template",
       "remote": "plugin-template.git",
