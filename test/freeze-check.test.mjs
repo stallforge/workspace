@@ -260,7 +260,12 @@ test('the owner-actions list names every owner step, including the first push an
     'trusted publishing',
     'spot-check',
     'owner-gates.json',
+    'Steps added by the runtime release',
+    'runtime_cli_template_repositories_pushed',
+    'package_list_approved',
+    'cli_and_template_first_publish_done',
+    'platform_0_2_0_published',
   ]) {
-    assert.ok(text.toLowerCase().includes(needle.toLowerCase()), needle);
+    assert.ok(text.includes(needle) || text.toLowerCase().includes(needle.toLowerCase()), needle);
   }
 });
