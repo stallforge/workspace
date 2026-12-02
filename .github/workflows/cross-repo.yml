@@ -1,0 +1,58 @@
+# Source of the cross-repository integration run. An identical copy lives in the contracts repository.
+# It checks out every repository at its working-branch head (the commit under test for the repository
+# that triggered it), installs, and runs every test command listed in repos.json.
+# Private repositories need a read-only token in the secret CROSS_REPO_READ_TOKEN. Public ones need nothing.
+name: cross-repo
+on:
+  push:
+    branches: [active-dev]
+  pull_request:
+    branches: [active-dev, main]
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      CROSS_REPO_READ_TOKEN:
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: cross-repo-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["26.13.0", "24.15.0"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/workspace
+          ref: ${{ github.event.repository.name == 'workspace' && github.sha || 'active-dev' }}
+          path: repos/workspace
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event.repository.name != 'workspace'
+        with:
+          path: repos/${{ github.event.repository.name }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Check out the other repositories
+        working-directory: repos/workspace
+        env:
+          REPOS_BASE_URL: https://github.com/${{ github.repository_owner }}
+          READ_TOKEN: ${{ secrets.CROSS_REPO_READ_TOKEN || github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          node scripts/sync.mjs --root "$GITHUB_WORKSPACE/repos" --clone-only
+      - name: Install and test every repository
+        working-directory: repos/workspace
+        run: node scripts/test-all.mjs --root "$GITHUB_WORKSPACE/repos" --install
