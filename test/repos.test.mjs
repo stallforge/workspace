@@ -24,7 +24,7 @@ test('the real repos.json is valid, ordered and carries no credential', () => {
   const manifest = loadManifest();
   assert.deepEqual(
     manifest.repositories.map((item) => item.name),
-    ['planning', 'contracts', 'plugin-sdk', 'runtime', 'database-postgres', 'plugin-template', 'cli', 'workspace'],
+    ['planning', 'contracts', 'plugin-sdk', 'plugin-template', 'cli', 'database-postgres', 'runtime', 'workspace'],
   );
   assert.equal(manifest.repositories[0].remote, null);
   const packages = Object.fromEntries(
