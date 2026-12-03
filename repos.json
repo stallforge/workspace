@@ -3,15 +3,29 @@
   "branch": "active-dev",
   "baseUrlEnv": "REPOS_BASE_URL",
   "repositories": [
-    { "name": "planning", "dir": "stallforge", "remote": null, "package": null, "install": null, "test": null },
+    {
+      "name": "planning",
+      "dir": "stallforge",
+      "remote": null,
+      "package": null,
+      "install": null,
+      "test": null
+    },
     {
       "name": "contracts",
       "dir": "contracts",
       "remote": "contracts.git",
       "package": "contracts",
       "group": "platform",
-      "install": ["npm", "ci", "--ignore-scripts"],
-      "test": ["npm", "test"]
+      "install": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ],
+      "test": [
+        "npm",
+        "test"
+      ]
     },
     {
       "name": "plugin-sdk",
@@ -19,16 +33,15 @@
       "remote": "plugin-sdk.git",
       "package": "plugin-sdk",
       "group": "platform",
-      "install": ["npm", "ci", "--ignore-scripts"],
-      "test": ["npm", "test"]
-    },
-    {
-      "name": "runtime",
-      "dir": "runtime",
-      "remote": "runtime.git",
-      "package": null,
-      "install": ["npm", "ci", "--ignore-scripts"],
-      "test": ["npm", "test"]
+      "install": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ],
+      "test": [
+        "npm",
+        "test"
+      ]
     },
     {
       "name": "plugin-template",
@@ -36,8 +49,15 @@
       "remote": "plugin-template.git",
       "package": "plugin-template",
       "group": "tools",
-      "install": ["npm", "ci", "--ignore-scripts"],
-      "test": ["npm", "test"]
+      "install": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ],
+      "test": [
+        "npm",
+        "test"
+      ]
     },
     {
       "name": "cli",
@@ -45,16 +65,62 @@
       "remote": "cli.git",
       "package": "cli",
       "group": "tools",
-      "install": ["npm", "ci", "--ignore-scripts"],
-      "test": ["npm", "test"]
+      "install": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ],
+      "test": [
+        "npm",
+        "test"
+      ]
+    },
+    {
+      "name": "database-postgres",
+      "dir": "database-postgres",
+      "remote": "database-postgres.git",
+      "package": "database-postgres",
+      "group": "plugins",
+      "install": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ],
+      "test": [
+        "npm",
+        "test"
+      ]
+    },
+    {
+      "name": "runtime",
+      "dir": "runtime",
+      "remote": "runtime.git",
+      "package": null,
+      "group": "runtime",
+      "install": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ],
+      "test": [
+        "npm",
+        "test"
+      ]
     },
     {
       "name": "workspace",
       "dir": "workspace",
       "remote": "workspace.git",
       "package": null,
-      "install": ["npm", "ci", "--ignore-scripts"],
-      "test": ["npm", "test"]
+      "install": [
+        "npm",
+        "ci",
+        "--ignore-scripts"
+      ],
+      "test": [
+        "npm",
+        "test"
+      ]
     }
   ]
 }
