@@ -104,7 +104,15 @@ export function checkOwnerActions(gates) {
     : result('owner-actions', 'warn', `open owner actions: ${open.join(', ')} (see freeze/OWNER-ACTIONS.md)`);
 }
 
-export const PHASE_REPOS = ['contracts', 'plugin-sdk', 'workspace', 'runtime', 'cli', 'plugin-template'];
+export const PHASE_REPOS = [
+  'contracts',
+  'plugin-sdk',
+  'workspace',
+  'runtime',
+  'cli',
+  'plugin-template',
+  'database-postgres',
+];
 export const PHASE_NODES = ['26.13.0', '24.15.0'];
 export const PHASE_OWNER_ACTIONS = [
   'runtime_cli_template_repositories_pushed',
@@ -112,6 +120,18 @@ export const PHASE_OWNER_ACTIONS = [
   'cli_and_template_first_publish_done',
   'package_list_approved',
 ];
+export const POSTGRES_RELEASE_OWNER_ACTIONS = [
+  'postgres_repository_pushed',
+  'platform_0_3_0_published',
+  'database_postgres_first_publish_done',
+  'package_list_approved_postgres',
+  'rls_default_decided',
+];
+export const POSTGRES_RELEASE_VERSIONS = Object.freeze({
+  platform: '0.3.0',
+  plugins: '0.1.0',
+  runtime: '0.2.0',
+});
 
 // versions: [{ repo, group, version }] including { repo: 'public-surface', group: 'platform', version }.
 export function checkLockstepGroups(versions) {
@@ -185,6 +205,116 @@ export function checkPhaseOwnerActions(gates) {
   return open.length === 0
     ? result('phase-owner-actions', 'pass', 'every phase owner action is recorded as done')
     : result('phase-owner-actions', 'warn', `open owner actions: ${open.join(', ')} (see freeze/OWNER-ACTIONS.md)`);
+}
+
+/** Seven repositories next to the planning folder (planning itself is listed separately). */
+export function checkSevenRepositories(repoNames) {
+  const need = [...PHASE_REPOS].sort();
+  const have = [...new Set(repoNames)].sort();
+  const missing = need.filter((name) => !have.includes(name));
+  return missing.length === 0
+    ? result('seven-repositories', 'pass', `seven repositories present: ${need.join(', ')}`)
+    : result('seven-repositories', 'fail', `missing repositories: ${missing.join(', ')}`);
+}
+
+/**
+ * versions: [{ repo, group, version }]
+ * Expects platform 0.3.0, plugins 0.1.0, runtime 0.2.0 (runtime may be tag-only).
+ */
+export function checkPostgresReleaseVersions(versions, targets = POSTGRES_RELEASE_VERSIONS) {
+  const byGroup = new Map();
+  for (const item of versions) {
+    if (!byGroup.has(item.group)) byGroup.set(item.group, []);
+    byGroup.get(item.group).push(item);
+  }
+  const problems = [];
+  for (const [group, want] of Object.entries(targets)) {
+    const members = byGroup.get(group) ?? [];
+    if (members.length === 0) problems.push(`group ${group} has no members`);
+    else {
+      for (const item of members) {
+        if (item.version !== want) problems.push(`${item.repo} is ${item.version}, want ${group} ${want}`);
+      }
+      if (new Set(members.map((m) => m.version)).size > 1) problems.push(`group ${group} has mixed versions`);
+    }
+  }
+  return problems.length === 0
+    ? result(
+        'postgres-release-versions',
+        'pass',
+        Object.entries(targets)
+          .map(([g, v]) => `${g} ${v}`)
+          .join(', '),
+      )
+    : result('postgres-release-versions', 'fail', problems.join('; '));
+}
+
+/**
+ * pinFile: path to runtime image-plugins.json (or null)
+ * printedHash: hex from the plugin's print-hash tool (or null when not built)
+ */
+export function checkPluginPin({ pinFile, printedHash, plugin = 'database-postgres' }) {
+  if (printedHash === null || printedHash === undefined)
+    return result('plugin-pin', 'not_run', 'the plugin has no build hash to compare');
+  if (!pinFile || !fs.existsSync(pinFile)) return result('plugin-pin', 'fail', 'the runtime image pin file is missing');
+  let pins;
+  try {
+    pins = JSON.parse(fs.readFileSync(pinFile, 'utf8'));
+  } catch (error) {
+    return result('plugin-pin', 'fail', `pin file unreadable: ${error.message}`);
+  }
+  let expected = null;
+  if (Array.isArray(pins?.plugins)) {
+    const hit = pins.plugins.find((item) => item?.name === plugin);
+    expected = typeof hit?.sha256 === 'string' ? hit.sha256 : null;
+  } else {
+    const entry = pins?.[plugin] ?? pins?.pins?.[plugin];
+    expected = typeof entry === 'string' ? entry : (entry?.sha256 ?? null);
+  }
+  if (!expected) return result('plugin-pin', 'fail', `pin file has no entry for ${plugin}`);
+  return expected === printedHash
+    ? result('plugin-pin', 'pass', `${plugin} hash matches the image pin`)
+    : result('plugin-pin', 'fail', `${plugin} hash differs from the image pin`);
+}
+
+/** Second vendor result or a waiver of at least 40 characters. Gates file is read only. */
+export function checkSecondVendor(gates) {
+  const actions = gates?.owner_actions ?? {};
+  const resultText = actions.second_vendor_result;
+  const waiver = actions.second_vendor_waiver;
+  if (typeof resultText === 'string' && resultText.trim().length > 0)
+    return result('second-vendor', 'pass', `vendor result recorded: ${resultText.trim().slice(0, 80)}`);
+  if (typeof waiver === 'string' && waiver.trim().length >= 40)
+    return result('second-vendor', 'warn', 'one vendor (waiver recorded)');
+  if (typeof waiver === 'string' && waiver.trim().length > 0 && waiver.trim().length < 40)
+    return result('second-vendor', 'fail', 'second_vendor_waiver must be at least 40 characters');
+  return result('second-vendor', 'fail', 'neither second_vendor_result nor second_vendor_waiver is set');
+}
+
+/**
+ * scriptResults: [{ id, status: 'pass'|'fail'|'not_run'|'warn', message }]
+ * Typically check:all, check:n1, and optionally test:pg.
+ */
+export function checkPostgresRuntimeScripts(scriptResults) {
+  const failed = scriptResults.filter((item) => item.status === 'fail');
+  if (failed.length > 0)
+    return result('postgres-runtime', 'fail', failed.map((item) => `${item.id}: ${item.message}`).join('; '));
+  const warnings = scriptResults.filter((item) => item.status === 'not_run' || item.status === 'warn');
+  if (warnings.length > 0)
+    return result('postgres-runtime', 'warn', warnings.map((item) => `${item.id}: ${item.message}`).join('; '));
+  return result('postgres-runtime', 'pass', scriptResults.map((item) => item.id).join(', '));
+}
+
+export function checkPostgresReleaseOwnerActions(gates) {
+  const done = gates?.owner_actions ?? {};
+  const open = POSTGRES_RELEASE_OWNER_ACTIONS.filter((key) => done[key] !== true);
+  const vendorOpen =
+    !(typeof done.second_vendor_result === 'string' && done.second_vendor_result.trim()) &&
+    !(typeof done.second_vendor_waiver === 'string' && done.second_vendor_waiver.trim().length >= 40);
+  if (vendorOpen) open.push('second_vendor_result|second_vendor_waiver');
+  return open.length === 0
+    ? result('postgres-release-owner-actions', 'pass', 'every postgres release owner action is recorded')
+    : result('postgres-release-owner-actions', 'warn', `open owner actions: ${open.join(', ')}`);
 }
 
 // The tools and files the workspace plan delivers. A missing one is a gap to record, not a failure here, so the
@@ -354,6 +484,40 @@ export function main(argv) {
   results.push(checkMoneyGate(gates, fs.readFileSync(path.join(contracts, 'specs/money.md'), 'utf8'), release));
   results.push(checkOwnerActions(gates));
   results.push(checkPhaseOwnerActions(gates));
+  results.push(checkPostgresReleaseOwnerActions(gates));
+  results.push(checkSevenRepositories(PHASE_REPOS));
+  const runtimePkg = readJson(path.join(runtime, 'package.json'));
+  const postgresReleaseVersions = [
+    ...versionRows.filter((row) => row.group === 'platform' || row.group === 'plugins'),
+    { repo: 'runtime', group: 'runtime', version: runtimePkg.version },
+  ];
+  results.push(checkPostgresReleaseVersions(postgresReleaseVersions));
+  results.push(checkSecondVendor(gates));
+  const pinFile = path.join(runtime, 'image-plugins.json');
+  let printedHash = null;
+  const hashTool = path.join(dir('database-postgres'), 'tools/print-hash.mjs');
+  if (fs.existsSync(hashTool)) {
+    const hashed = spawnSync(process.execPath, [hashTool], {
+      cwd: dir('database-postgres'),
+      encoding: 'utf8',
+    });
+    if (hashed.status === 0) printedHash = (hashed.stdout ?? '').trim().split(/\s+/).pop() || null;
+  }
+  results.push(checkPluginPin({ pinFile, printedHash }));
+  if (!argv.includes('--skip-tests')) {
+    const runtimeScripts = [
+      run('check-all', 'npm', ['run', 'check:all'], runtime),
+      run('check-n1', 'npm', ['run', 'check:n1'], runtime),
+    ];
+    if (process.env.PG_TEST_URL && process.env.PG_PLUGIN_BUNDLE) {
+      runtimeScripts.push(run('test-pg', 'npm', ['run', 'test:pg'], runtime));
+    } else {
+      runtimeScripts.push(result('test-pg', 'not_run', 'not run: PG_TEST_URL or PG_PLUGIN_BUNDLE missing'));
+    }
+    results.push(checkPostgresRuntimeScripts(runtimeScripts));
+  } else {
+    results.push(result('postgres-runtime', 'not_run', 'skipped by --skip-tests'));
+  }
 
   // The workspace file has a neutral name that carries no brand literal.
   const codeWorkspace = path.join(repos, WORKSPACE_FILE);

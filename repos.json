@@ -27,6 +27,7 @@
       "dir": "runtime",
       "remote": "runtime.git",
       "package": null,
+      "group": "runtime",
       "install": ["npm", "ci", "--ignore-scripts"],
       "test": ["npm", "test"]
     },

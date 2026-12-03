@@ -66,10 +66,15 @@ function fileLinks(pkg) {
   return found;
 }
 
+/** Package repos always; package-null repos only when their group has an explicit --group target (tag-only). */
+export function releaseRepos(manifest, groupVersions = {}) {
+  return manifest.repositories.filter((repo) => repo.package !== null || Object.hasOwn(groupVersions, groupOf(repo)));
+}
+
 function inspectRepos(root, manifest, version, mode, groupVersions = {}, only = null) {
   const checks = [];
   const add = (id, repo, ok, detail = '') => checks.push({ id, repo, ok, detail });
-  let repos = manifest.repositories.filter((repo) => repo.package !== null);
+  let repos = releaseRepos(manifest, groupVersions);
   if (only !== null) {
     const unknown = only.filter((name) => !repos.some((repo) => repo.name === name));
     if (unknown.length > 0) throw new Error(`unknown repository in --only: ${unknown.join(', ')}`);
@@ -84,6 +89,7 @@ function inspectRepos(root, manifest, version, mode, groupVersions = {}, only = 
   }
   add('packages', '-', repos.length > 0, 'repos.json lists no package repository');
   for (const repo of repos) {
+    const tagOnly = repo.package === null;
     const want = versionFor(repo, version, groupVersions);
     const dir = path.join(root, repo.dir);
     if (!fs.existsSync(path.join(dir, '.git'))) {
@@ -97,13 +103,22 @@ function inspectRepos(root, manifest, version, mode, groupVersions = {}, only = 
     const pkg = readJson(path.join(dir, 'package.json'));
     add('package-json', repo.name, pkg !== null, 'package.json is missing or not valid');
     if (pkg) {
-      add('name', repo.name, pkg.name === `${manifest.scope}/${repo.package}`, `the package name is ${pkg.name}`);
-      add(
-        'not-private',
-        repo.name,
-        pkg.private !== true,
-        'package.json has private set; the owner clears it at the freeze gate',
-      );
+      if (tagOnly) {
+        add(
+          'name',
+          repo.name,
+          typeof pkg.name === 'string' && pkg.name.startsWith(`${manifest.scope}/`),
+          `the package name is ${pkg.name}`,
+        );
+      } else {
+        add('name', repo.name, pkg.name === `${manifest.scope}/${repo.package}`, `the package name is ${pkg.name}`);
+        add(
+          'not-private',
+          repo.name,
+          pkg.private !== true,
+          'package.json has private set; the owner clears it at the freeze gate',
+        );
+      }
       versionRows.push({ repo: repo.name, group: groupOf(repo), version: pkg.version });
       const tagged = git(dir, ['tag', '--list', `v${pkg.version}`]).out !== '';
       const status = versionStatus({ current: pkg.version, target: want, tagged });
@@ -132,9 +147,11 @@ function inspectRepos(root, manifest, version, mode, groupVersions = {}, only = 
     const section = log === null || parseVersion(want) === null ? null : changelogSection(log, want);
     const detail = `CHANGELOG.md needs a section for ${want} with a Migration notes heading`;
     add('changelog', repo.name, section?.includes('### Migration notes'), detail);
-    const flow = readText(path.join(dir, '.github', 'workflows', 'publish.yml'));
-    const flowOk = flow !== null && /id-token:\s*write/.test(flow) && !TOKEN_TEXT.test(flow);
-    add('publish-workflow', repo.name, flowOk, 'publish.yml must exist, request id-token write and name no token');
+    if (!tagOnly) {
+      const flow = readText(path.join(dir, '.github', 'workflows', 'publish.yml'));
+      const flowOk = flow !== null && /id-token:\s*write/.test(flow) && !TOKEN_TEXT.test(flow);
+      add('publish-workflow', repo.name, flowOk, 'publish.yml must exist, request id-token write and name no token');
+    }
     const npmrc = readText(path.join(dir, '.npmrc'));
     add('no-token-file', repo.name, npmrc === null || !TOKEN_TEXT.test(npmrc), '.npmrc holds a token');
     add(

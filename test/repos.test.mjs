@@ -30,7 +30,13 @@ test('the real repos.json is valid, ordered and carries no credential', () => {
   const packages = Object.fromEntries(
     manifest.repositories.filter((entry) => entry.package !== null).map((entry) => [entry.name, entry]),
   );
-  assert.deepEqual(Object.keys(packages).sort(), ['cli', 'contracts', 'database-postgres', 'plugin-sdk', 'plugin-template']);
+  assert.deepEqual(Object.keys(packages).sort(), [
+    'cli',
+    'contracts',
+    'database-postgres',
+    'plugin-sdk',
+    'plugin-template',
+  ]);
   assert.equal(packages.contracts.group, 'platform');
   assert.equal(packages['plugin-sdk'].group, 'platform');
   assert.equal(packages['database-postgres'].group, 'plugins');

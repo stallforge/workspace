@@ -34,3 +34,13 @@ These steps are the owner's. An assistant may prepare them but must not do them,
 19. **Image tag and digest.** Check the Node image patch and digest written into the Dockerfile.
 20. **Remote CI.** After the pushes, check that every workflow ran on both Node versions (26.13.0 and 24.15.0) and that the nightly job exists.
 21. **Open design decisions.** The assistant lists the design choices that need your review in the owner checklist it writes for you in the planning folder.
+
+## Steps added by the PostgreSQL release
+
+22. **Repository state of database-postgres.** Confirm the `database-postgres` repository exists on GitHub and the first push is done (check the repository root, the branch and that no secret or test credential is staged first). Record `postgres_repository_pushed`.
+23. **Package list approval.** Read the `npm pack --dry-run` file list for `contracts`, `plugin-sdk` and `database-postgres`, and approve it. Record `package_list_approved_postgres`.
+24. **First manual publish and trusted publisher.** Publish the first version of `database-postgres` by hand after a dry run (2FA), then configure its trusted publisher. Record `database_postgres_first_publish_done`.
+25. **Platform 0.3.0 and merges.** Merge `active-dev` into `main` for `contracts` and `plugin-sdk`, push the signed tags, and confirm with `npm view`. Record `platform_0_3_0_published`.
+26. **Tag pushes.** Push the signed tags the release script prints for the platform packages, the plugin and the runtime `v0.2.0` tag.
+27. **Second vendor result or waiver.** Run a second PostgreSQL vendor (not Supabase) with the probe, or record a waiver of at least 40 characters. Set `second_vendor_result` (vendor label and date) or `second_vendor_waiver` in `owner-gates.json` yourself.
+28. **RLS default decision.** Decide whether the row-level security backup stays on by default. Record `rls_default_decided`.

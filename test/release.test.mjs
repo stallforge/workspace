@@ -184,6 +184,59 @@ test('two groups release at different versions, and a version already at its tar
   assert.ok(result.checks.some((check) => check.id === 'version-newer' && check.detail.includes('first release')));
 });
 
+test('a tag-only repository joins when its group is named and refuses a file link', (t) => {
+  const f = fixture(t);
+  const dir = path.join(f.root, 'runtime');
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'active-dev', dir]);
+  fs.writeFileSync(
+    path.join(dir, 'package.json'),
+    `${JSON.stringify({ name: '@acme/runtime', version: '0.1.0', private: true, type: 'module' }, null, 2)}\n`,
+  );
+  fs.writeFileSync(path.join(dir, 'CHANGELOG.md'), CHANGELOG);
+  for (const [key, value] of [
+    ['user.signingkey', 'unused'],
+    ['gpg.format', 'ssh'],
+    ['commit.gpgsign', 'false'],
+  ])
+    git(dir, 'config', key, value);
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'start');
+  f.manifest.repositories.push({
+    name: 'runtime',
+    dir: 'runtime',
+    remote: 'runtime.git',
+    package: null,
+    group: 'runtime',
+    install: null,
+    test: ['node', '-e', 'process.exit(0)'],
+  });
+  const ok = f.run({ groupVersions: { runtime: '0.2.0' } });
+  assert.equal(ok.ok, true, JSON.stringify(ok.failed));
+  assert.ok(ok.checks.some((check) => check.repo === 'runtime' && check.id === 'version-newer'));
+  assert.equal(
+    ok.checks.some((check) => check.repo === 'runtime' && check.id === 'publish-workflow'),
+    false,
+  );
+  assert.equal(
+    ok.checks.some((check) => check.repo === 'runtime' && check.id === 'not-private'),
+    false,
+  );
+
+  atTarget(f, 'contracts', '0.2.0');
+  atTarget(f, 'plugin-sdk', '0.2.0');
+  atTarget(f, 'runtime', '0.2.0');
+  f.put('runtime', 'package.json', (x) =>
+    x.replace('"type"', '"dependencies": { "@acme/contracts": "file:../contracts" },\n  "type"'),
+  );
+  for (const name of ['contracts', 'plugin-sdk', 'runtime']) git(f.dir(name), 'checkout', '-q', '-b', 'main');
+  const tagged = f.run({ mode: 'tag', groupVersions: { runtime: '0.2.0' } });
+  assert.ok(
+    tagged.failed.some((check) => check.id === 'links-pinned' && check.repo === 'runtime'),
+    JSON.stringify(tagged.failed),
+  );
+});
+
 test('a different version inside one group fails lockstep, and an existing tag turns a first release into not-newer', (t) => {
   const f = fixture(t);
   atTarget(f, 'contracts', '0.2.0');

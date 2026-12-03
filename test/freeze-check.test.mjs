@@ -1,6 +1,7 @@
 // UNTESTED DRAFT
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -14,11 +15,18 @@ import {
   checkNoShapePending,
   checkOwnerActions,
   checkPhaseOwnerActions,
+  checkPluginPin,
+  checkPostgresReleaseOwnerActions,
+  checkPostgresReleaseVersions,
+  checkPostgresRuntimeScripts,
   checkPrivate,
+  checkSecondVendor,
+  checkSevenRepositories,
   checkSuites,
   checkWorkspaceArtifacts,
   exitCode,
   main,
+  PHASE_REPOS,
   result,
   verdict,
   WORKSPACE_ARTIFACTS,
@@ -223,9 +231,11 @@ test('links-pinned warns without a release and fails with one; phase owner actio
   );
 });
 
-test('the real freeze script with --skip-tests exits 2 and prints tests NOT RUN', () => {
+test('the real freeze script with --skip-tests never exits 0 while tests are skipped', () => {
   const code = main(['--repos', path.resolve(here, '../..'), '--skip-tests']);
-  assert.equal(code, 2);
+  // Exit 2 when only tests are skipped; exit 1 when postgres-release fail gates are also open
+  // (second vendor, runtime version not yet 0.2.0, missing pin). Never 0.
+  assert.ok(code === 1 || code === 2, `expected 1 or 2, got ${code}`);
 });
 
 test('the shipped gate file has the expected shape and is valid JSON', () => {
@@ -265,7 +275,74 @@ test('the owner-actions list names every owner step, including the first push an
     'package_list_approved',
     'cli_and_template_first_publish_done',
     'platform_0_2_0_published',
+    'Steps added by the PostgreSQL release',
+    'postgres_repository_pushed',
+    'platform_0_3_0_published',
+    'database_postgres_first_publish_done',
+    'package_list_approved_postgres',
+    'second_vendor_result',
+    'second_vendor_waiver',
+    'rls_default_decided',
   ]) {
     assert.ok(text.includes(needle) || text.toLowerCase().includes(needle.toLowerCase()), needle);
   }
+});
+
+test('seven repositories include database-postgres', () => {
+  assert.equal(checkSevenRepositories(PHASE_REPOS).status, 'pass');
+  assert.equal(checkSevenRepositories(PHASE_REPOS.filter((n) => n !== 'database-postgres')).status, 'fail');
+});
+
+test('postgres release versions require platform 0.3.0, plugins 0.1.0 and runtime 0.2.0', () => {
+  const ok = [
+    { repo: 'contracts', group: 'platform', version: '0.3.0' },
+    { repo: 'plugin-sdk', group: 'platform', version: '0.3.0' },
+    { repo: 'database-postgres', group: 'plugins', version: '0.1.0' },
+    { repo: 'runtime', group: 'runtime', version: '0.2.0' },
+  ];
+  assert.equal(checkPostgresReleaseVersions(ok).status, 'pass');
+  assert.equal(
+    checkPostgresReleaseVersions(ok.map((row) => (row.repo === 'runtime' ? { ...row, version: '0.1.0' } : row))).status,
+    'fail',
+  );
+  assert.equal(checkPostgresReleaseVersions(ok.filter((row) => row.repo !== 'database-postgres')).status, 'fail');
+});
+
+test('second vendor needs a result or a long waiver', () => {
+  assert.equal(checkSecondVendor({ owner_actions: {} }).status, 'fail');
+  assert.equal(checkSecondVendor({ owner_actions: { second_vendor_result: 'Neon 2026-12-03' } }).status, 'pass');
+  assert.equal(
+    checkSecondVendor({
+      owner_actions: {
+        second_vendor_waiver: 'waived because only one managed postgres vendor is available in this milestone',
+      },
+    }).status,
+    'warn',
+  );
+  assert.equal(checkSecondVendor({ owner_actions: { second_vendor_waiver: 'too short' } }).status, 'fail');
+});
+
+test('plugin pin compares the printed hash to the image pin file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pin-'));
+  const pinFile = path.join(dir, 'image-plugins.json');
+  const hash = 'a'.repeat(64);
+  fs.writeFileSync(pinFile, JSON.stringify({ format: 1, plugins: [{ name: 'database-postgres', sha256: hash }] }));
+  assert.equal(checkPluginPin({ pinFile, printedHash: hash }).status, 'pass');
+  assert.equal(checkPluginPin({ pinFile, printedHash: 'b'.repeat(64) }).status, 'fail');
+  assert.equal(checkPluginPin({ pinFile: path.join(dir, 'missing.json'), printedHash: hash }).status, 'fail');
+  assert.equal(checkPluginPin({ pinFile, printedHash: null }).status, 'not_run');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('postgres runtime aggregates check scripts', () => {
+  assert.equal(
+    checkPostgresRuntimeScripts([
+      { id: 'check-all', status: 'pass', message: 'ok' },
+      { id: 'check-n1', status: 'pass', message: 'ok' },
+      { id: 'test-pg', status: 'not_run', message: 'not run' },
+    ]).status,
+    'warn',
+  );
+  assert.equal(checkPostgresRuntimeScripts([{ id: 'check-all', status: 'fail', message: 'broken' }]).status, 'fail');
+  assert.equal(checkPostgresReleaseOwnerActions({ owner_actions: {} }).status, 'warn');
 });
