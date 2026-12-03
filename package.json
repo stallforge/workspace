@@ -15,6 +15,7 @@
     "plan-ids:check": "node ../contracts/tools/no-plan-ids.mjs --root .",
     "sync": "node scripts/sync.mjs",
     "test:all": "node scripts/test-all.mjs --install",
+    "cleanup:test": "node scripts/cleanup-test.mjs",
     "gen-workspace": "node scripts/gen-workspace.mjs",
     "release:dry-run": "node scripts/release.mjs --mode dry-run",
     "prepare": "husky",

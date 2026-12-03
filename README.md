@@ -11,9 +11,15 @@ Run them from this folder.
     REPOS_BASE_URL=https://github.com/<organization> node scripts/sync.mjs          clone missing, fast-forward clean ones
     node scripts/sync.mjs --dry-run                                                 show what would happen
     node scripts/test-all.mjs --install                                             install and test every repository
+    node scripts/test-all.mjs --install --cleanup                                   same, with scratch cleanup before and after
+    node scripts/cleanup-test.mjs                                                   remove aged test tmp dirs (all repos)
+    node scripts/cleanup-test.mjs --postgres --force                                also drop rt_/db_ scratch DBs and roles
+    node scripts/cleanup-test.mjs --docker --force                                  also remove leftover pgtest-* containers
     node scripts/gen-workspace.mjs [--check]                                        write the Cursor workspace file
     node scripts/release.mjs --version 0.2.0                                        dry run (the default)
     node scripts/rename-brand.mjs --display <Name> --slug <slug> --scope <@scope>   dry run
+
+Each sibling repository also exposes `npm run cleanup:test` (forwards here with `--repo <name>`). Extra flags pass through (`--dry-run`, `--min-age-minutes 0`, `--postgres`, `--docker`, `--force`).
 
 Sync never forces, resets, cleans or pushes. A folder with local changes, local commits, another branch or no git history is reported and left alone. The base URL must not hold a user name, password or token. Use your normal git login (credential manager or SSH).
 
