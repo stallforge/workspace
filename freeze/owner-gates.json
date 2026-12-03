@@ -39,7 +39,7 @@
     "package_list_approved_postgres": true,
     "second_vendor_waiver": "waived because only the local compose PostgreSQL and one prior spike vendor ran; no second managed vendor env was supplied for this close",
     "rls_default_decided": "on (median p95 overhead about 8 percent; left enabled 2026-12-03 by owner)",
-    "platform_0_3_0_published": false,
-    "database_postgres_first_publish_done": false
+    "platform_0_3_0_published": true,
+    "database_postgres_first_publish_done": true
   }
 }
